@@ -60,6 +60,9 @@ fn to_flag(arg: &Arg) -> CatalogFlag {
         description: arg.get_help().map(|s| s.to_string()),
         default: (!defaults.is_empty()).then(|| defaults.join(",")),
         possible_values,
+        aliases: Vec::new(),
+        value_type: None,
+        help_heading: None,
     }
 }
 
@@ -76,6 +79,11 @@ fn walk(cmd: &ClapCommand) -> CatalogCommand {
         name: cmd.get_name().to_string(),
         description: about_of(cmd),
         flags: command_flags(cmd),
+        aliases: Vec::new(),
+        positional_args: Vec::new(),
+        valid_args: Vec::new(),
+        external_subcommands: false,
+        help_heading: None,
         commands: cmd.get_subcommands().map(walk).collect(),
     }
 }
@@ -85,6 +93,7 @@ fn walk(cmd: &ClapCommand) -> CatalogCommand {
 pub fn build(root: &ClapCommand) -> Catalog {
     Catalog {
         name: root.get_name().to_string(),
+        external_subcommands: false,
         description: about_of(root),
         global_flags: root
             .get_arguments()

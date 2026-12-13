@@ -103,15 +103,10 @@ struct ViolationTestResult {
 fn load_spec_requirements(refresh: bool, json_mode: bool) -> (Vec<String>, String) {
     if refresh {
         match fetch_upstream() {
-            Ok(manifest) => {
-                let json = serde_json::to_string_pretty(&serde_json::json!({
-                    "spec_version": manifest.spec_version,
-                    "requirements": manifest.requirements.iter().map(|r| {
-                        serde_json::json!({"id": r.id})
-                    }).collect::<Vec<_>>()
-                }))
-                .expect("serialize requirements");
-                if let Err(e) = std::fs::write(VENDORED_REQUIREMENTS, format!("{json}\n")) {
+            Ok((manifest, body)) => {
+                // Preserve upstream metadata, including the requirement text
+                // digest. Release compares this exact file with the publication.
+                if let Err(e) = std::fs::write(VENDORED_REQUIREMENTS, body) {
                     eprintln!(
                         "Error: fetched spec but could not write {VENDORED_REQUIREMENTS}: {e}"
                     );
@@ -171,14 +166,15 @@ fn load_spec_requirements(refresh: bool, json_mode: bool) -> (Vec<String>, Strin
     }
 }
 
-fn fetch_upstream() -> Result<SpecManifest, String> {
+fn fetch_upstream() -> Result<(SpecManifest, Vec<u8>), String> {
     let body: Vec<u8> = ureq::get(REQUIREMENTS_JSON_URL)
         .call()
         .map_err(|e| format!("{e}"))?
         .body_mut()
         .read_to_vec()
         .map_err(|e| format!("{e}"))?;
-    serde_json::from_slice(&body).map_err(|e| format!("parse error: {e}"))
+    let manifest = serde_json::from_slice(&body).map_err(|e| format!("parse error: {e}"))?;
+    Ok((manifest, body))
 }
 
 fn load_vendored() -> Result<SpecManifest, String> {
@@ -393,7 +389,7 @@ struct PublishedSummary {
     deferred: usize,
     met: usize,
     partial: usize,
-    /// True when no requirement is declared `partial` or `deferred` — i.e. the
+    /// True only when every requirement is explicitly met, i.e. the
     /// mapping *claims* full conformance. This reflects declared STATUS only,
     /// not runtime check results: the report is projected before the mapped
     /// checks run, so `conform` itself is what gates a green tree (it exits
@@ -436,7 +432,7 @@ fn project_report(mapping: &Mapping, implementation: String) -> PublishedReport 
             deferred,
             met,
             partial,
-            passed: partial == 0 && deferred == 0,
+            passed: met > 0 && met == mapping.requirements.len(),
             total: mapping.requirements.len(),
         },
     }
@@ -765,6 +761,28 @@ fn main() {
             );
         } else {
             eprintln!("FAILED — {msg}");
+        }
+        std::process::exit(1);
+    }
+
+    // A synchronized report can describe a failing implementation. Apply the
+    // same verdict as the published report before running the mapped commands.
+    if !published.summary.passed {
+        let unmet = published
+            .requirements
+            .iter()
+            .filter(|(_, req)| req.status != "met")
+            .map(|(id, req)| format!("{id} ({})", req.status))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let message = format!("conformance requires every requirement to be met: {unmet}");
+        if json_mode {
+            println!(
+                "{}",
+                serde_json::json!({"status":"error","error":message,"summary":published.summary})
+            );
+        } else {
+            eprintln!("FAILED — {message}");
         }
         std::process::exit(1);
     }
@@ -1284,6 +1302,25 @@ mod tests {
     }
 
     // ── ENF-010: deterministic published report ─────────────────
+
+    #[test]
+    fn hardening_only_met_passes_the_published_gate() {
+        for status in ["met", "not-met", "partial", "deferred", "typo"] {
+            let item = RequirementMapping {
+                status: status.to_owned(),
+                ..Default::default()
+            };
+            let mapping = Mapping {
+                spec_version: "0.14.0".into(),
+                requirements: BTreeMap::from([("CKSPEC-OUT-002".into(), item)]),
+            };
+            assert_eq!(
+                project_report(&mapping, "impl".into()).summary.passed,
+                status == "met",
+                "{status}"
+            );
+        }
+    }
 
     #[test]
     fn report_projection_is_deterministic() {

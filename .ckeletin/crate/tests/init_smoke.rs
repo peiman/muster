@@ -60,17 +60,17 @@ fn init_produces_committed_compilable_project() {
         .expect("rsync failed");
     assert!(status.success(), "rsync copy failed");
 
-    // Initialize as "testproject". Provide a hermetic git identity so the
-    // scaffold's initial commit + tag succeed regardless of the host's git
-    // config (CI runners have none).
+    // Initialize as "testproject". init.sh supplies a process-local git
+    // identity when the caller did not export one. Clear any inherited
+    // identity so this asserts the fallback, not the host's gitconfig.
     let init = Command::new("bash")
         .arg(".ckeletin/scripts/init.sh")
         .arg("testproject")
         .current_dir(&project_dir)
-        .env("GIT_AUTHOR_NAME", "ckeletin smoke")
-        .env("GIT_AUTHOR_EMAIL", "smoke@ckeletin.test")
-        .env("GIT_COMMITTER_NAME", "ckeletin smoke")
-        .env("GIT_COMMITTER_EMAIL", "smoke@ckeletin.test")
+        .env_remove("GIT_AUTHOR_NAME")
+        .env_remove("GIT_AUTHOR_EMAIL")
+        .env_remove("GIT_COMMITTER_NAME")
+        .env_remove("GIT_COMMITTER_EMAIL")
         .output()
         .expect("init.sh failed to execute");
 
@@ -95,6 +95,25 @@ fn init_produces_committed_compilable_project() {
     assert!(
         String::from_utf8_lossy(&tags.stdout).contains("v0.0.0"),
         "init.sh did not create the v0.0.0 tag"
+    );
+    let author = Command::new("git")
+        .args(["log", "-1", "--format=%an"])
+        .current_dir(&project_dir)
+        .output()
+        .expect("git log failed");
+    assert_eq!(
+        String::from_utf8_lossy(&author.stdout).trim(),
+        "ckeletin-init",
+        "init.sh must commit as ckeletin-init when the caller sets no identity"
+    );
+    let local_name = Command::new("git")
+        .args(["config", "--local", "--get", "user.name"])
+        .current_dir(&project_dir)
+        .output()
+        .expect("git config failed");
+    assert!(
+        !local_name.status.success(),
+        "init.sh must not write user.name into the new repository"
     );
 
     // No stale "ckeletin-rust" references in project source.
@@ -133,6 +152,48 @@ fn init_produces_committed_compilable_project() {
     assert!(
         project_dir.join("crates/domain/src/ping.rs").exists(),
         "ping.rs (worked example) should be retained after init"
+    );
+
+    // Export boundary (spec issue #30 / FB-002): init MUST strip ckeletin-rust's
+    // OWN upstream-only artifacts so a derived project never presents inherited
+    // reference-impl truth as its own. Generated conformance evidence
+    // (regenerable; `just conform` no-ops in a consumer) and framework
+    // working-docs must be gone after init.
+    for rel in [
+        "CONFORMANCE.md",
+        "conformance-mapping.toml",
+        "conformance-report.json",
+        "conformance",
+        "docs",
+    ] {
+        assert!(
+            !project_dir.join(rel).exists(),
+            "init.sh left upstream-only artifact `{rel}` in the derived project"
+        );
+    }
+    let leftover_docs: Vec<String> = std::fs::read_dir(&project_dir)
+        .unwrap()
+        .filter_map(|e| e.ok())
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|n| {
+            n.ends_with(".md")
+                && (n.starts_with("code-review-")
+                    || n.starts_with("consumer-feedback-")
+                    || n.starts_with("dogfooding-feedback-"))
+        })
+        .collect();
+    assert!(
+        leftover_docs.is_empty(),
+        "init.sh left upstream-only working docs in the derived project: {leftover_docs:?}"
+    );
+    // The consumer-owned config seam and the framework dir MUST survive.
+    assert!(
+        project_dir.join("ckeletin-project.toml").exists(),
+        "ckeletin-project.toml (consumer-owned) must survive init"
+    );
+    assert!(
+        project_dir.join(".ckeletin").is_dir(),
+        ".ckeletin (framework-owned) must survive init"
     );
 
     // Scaffold-leftover guard: the initialized project has no upstream

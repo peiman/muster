@@ -26,6 +26,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
+  CKELETIN_CI_TEMP: /tmp/muster-ci.XXXXXXXX
   CARGO_TERM_COLOR: always
 
 # Tool versions are PINNED, not floating: `cargo install <tool> --locked` only
@@ -46,6 +47,19 @@ jobs:
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     steps:
+      - name: Prepare job temp folder
+        shell: bash
+        run: |
+          set -eu
+          # Recover folders this user abandoned more than six hours ago.
+          # Keep recent folders and never follow links.
+          find "$(dirname "$CKELETIN_CI_TEMP")" -maxdepth 1 -type d -name 'muster-*' \
+            -user "$(id -un)" -mmin +360 -exec rm -rf -- {} +
+          CKELETIN_CI_TEMP=$(mktemp -d "$CKELETIN_CI_TEMP")
+          for name in CKELETIN_CI_TEMP TMPDIR TMP TEMP; do
+            echo "$name=$CKELETIN_CI_TEMP" >> "$GITHUB_ENV"
+          done
+
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
 
       - uses: dtolnay/rust-toolchain@1.96.0
@@ -55,6 +69,11 @@ jobs:
 
       - name: Check advisories
         run: cargo deny check advisories
+
+      - name: Remove job temp folder
+        if: always()
+        shell: bash
+        run: rm -rf -- "$CKELETIN_CI_TEMP"
 
   unsafe-surface:
     name: Unsafe surface (advisory)
@@ -66,12 +85,25 @@ jobs:
     runs-on: ubuntu-latest
     continue-on-error: true
     steps:
+      - name: Prepare job temp folder
+        shell: bash
+        run: |
+          set -eu
+          # Recover folders this user abandoned more than six hours ago.
+          # Keep recent folders and never follow links.
+          find "$(dirname "$CKELETIN_CI_TEMP")" -maxdepth 1 -type d -name 'muster-*' \
+            -user "$(id -un)" -mmin +360 -exec rm -rf -- {} +
+          CKELETIN_CI_TEMP=$(mktemp -d "$CKELETIN_CI_TEMP")
+          for name in CKELETIN_CI_TEMP TMPDIR TMP TEMP; do
+            echo "$name=$CKELETIN_CI_TEMP" >> "$GITHUB_ENV"
+          done
+
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
 
       - uses: dtolnay/rust-toolchain@1.96.0
 
       - name: Install just
-        run: cargo install just --version 1.52.0 --locked
+        run: cargo install just --version "$(cat .github/JUST_VERSION)" --locked
 
       - name: Install cargo-geiger
         run: cargo install cargo-geiger --version 0.13.0 --locked
@@ -79,11 +111,29 @@ jobs:
       - name: Report unsafe surface
         run: just ckeletin-geiger
 
+      - name: Remove job temp folder
+        if: always()
+        shell: bash
+        run: rm -rf -- "$CKELETIN_CI_TEMP"
+
   check:
     name: Check
     if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     steps:
+      - name: Prepare job temp folder
+        shell: bash
+        run: |
+          set -eu
+          # Recover folders this user abandoned more than six hours ago.
+          # Keep recent folders and never follow links.
+          find "$(dirname "$CKELETIN_CI_TEMP")" -maxdepth 1 -type d -name 'muster-*' \
+            -user "$(id -un)" -mmin +360 -exec rm -rf -- {} +
+          CKELETIN_CI_TEMP=$(mktemp -d "$CKELETIN_CI_TEMP")
+          for name in CKELETIN_CI_TEMP TMPDIR TMP TEMP; do
+            echo "$name=$CKELETIN_CI_TEMP" >> "$GITHUB_ENV"
+          done
+
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
 
       # Pinned to match rust-toolchain.toml so trybuild snapshots stay stable.
@@ -101,7 +151,7 @@ jobs:
           key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}
 
       - name: Install just
-        run: cargo install just --version 1.52.0 --locked
+        run: cargo install just --version "$(cat .github/JUST_VERSION)" --locked
 
       - name: Install cargo-deny
         run: cargo install cargo-deny --version 0.19.8 --locked
@@ -112,6 +162,11 @@ jobs:
       - name: Run all checks
         run: just check
 
+      - name: Remove job temp folder
+        if: always()
+        shell: bash
+        run: rm -rf -- "$CKELETIN_CI_TEMP"
+
   init-smoke:
     name: Scaffold init smoke
     # Upstream-only. This builds a fresh project from `just init` and asserts
@@ -121,6 +176,19 @@ jobs:
     if: github.repository == 'peiman/ckeletin-rust' && github.event_name != 'schedule'
     runs-on: ubuntu-latest
     steps:
+      - name: Prepare job temp folder
+        shell: bash
+        run: |
+          set -eu
+          # Recover folders this user abandoned more than six hours ago.
+          # Keep recent folders and never follow links.
+          find "$(dirname "$CKELETIN_CI_TEMP")" -maxdepth 1 -type d -name 'muster-*' \
+            -user "$(id -un)" -mmin +360 -exec rm -rf -- {} +
+          CKELETIN_CI_TEMP=$(mktemp -d "$CKELETIN_CI_TEMP")
+          for name in CKELETIN_CI_TEMP TMPDIR TMP TEMP; do
+            echo "$name=$CKELETIN_CI_TEMP" >> "$GITHUB_ENV"
+          done
+
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
 
       # Pinned to match rust-toolchain.toml so trybuild snapshots stay stable.
@@ -136,13 +204,18 @@ jobs:
           key: ${{ runner.os }}-cargo-initsmoke-${{ hashFiles('**/Cargo.lock') }}
 
       - name: Install just
-        run: cargo install just --version 1.52.0 --locked
+        run: cargo install just --version "$(cat .github/JUST_VERSION)" --locked
 
       # Builds a fresh scaffold from `just init` in a temp dir and runs its full
       # test suite — catches a non-compiling project AND a mangled test file
       # (cargo check alone compiles only lib + bin).
       - name: Run scaffold init smoke test
         run: just init-smoke
+
+      - name: Remove job temp folder
+        if: always()
+        shell: bash
+        run: rm -rf -- "$CKELETIN_CI_TEMP"
 
   coverage:
     name: Coverage (85% min)
@@ -151,6 +224,19 @@ jobs:
     if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     steps:
+      - name: Prepare job temp folder
+        shell: bash
+        run: |
+          set -eu
+          # Recover folders this user abandoned more than six hours ago.
+          # Keep recent folders and never follow links.
+          find "$(dirname "$CKELETIN_CI_TEMP")" -maxdepth 1 -type d -name 'muster-*' \
+            -user "$(id -un)" -mmin +360 -exec rm -rf -- {} +
+          CKELETIN_CI_TEMP=$(mktemp -d "$CKELETIN_CI_TEMP")
+          for name in CKELETIN_CI_TEMP TMPDIR TMP TEMP; do
+            echo "$name=$CKELETIN_CI_TEMP" >> "$GITHUB_ENV"
+          done
+
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
 
       # Pinned to match rust-toolchain.toml so trybuild snapshots stay stable.
@@ -171,10 +257,15 @@ jobs:
         run: cargo install cargo-llvm-cov --version 0.8.7 --locked
 
       - name: Install just
-        run: cargo install just --version 1.52.0 --locked
+        run: cargo install just --version "$(cat .github/JUST_VERSION)" --locked
 
       - name: Coverage (fails under 85%)
         run: just coverage
+
+      - name: Remove job temp folder
+        if: always()
+        shell: bash
+        run: rm -rf -- "$CKELETIN_CI_TEMP"
 
   conform:
     name: Conformance
@@ -184,6 +275,19 @@ jobs:
     if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     steps:
+      - name: Prepare job temp folder
+        shell: bash
+        run: |
+          set -eu
+          # Recover folders this user abandoned more than six hours ago.
+          # Keep recent folders and never follow links.
+          find "$(dirname "$CKELETIN_CI_TEMP")" -maxdepth 1 -type d -name 'muster-*' \
+            -user "$(id -un)" -mmin +360 -exec rm -rf -- {} +
+          CKELETIN_CI_TEMP=$(mktemp -d "$CKELETIN_CI_TEMP")
+          for name in CKELETIN_CI_TEMP TMPDIR TMP TEMP; do
+            echo "$name=$CKELETIN_CI_TEMP" >> "$GITHUB_ENV"
+          done
+
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
 
       # Pinned to match rust-toolchain.toml so trybuild snapshots stay stable.
@@ -199,10 +303,15 @@ jobs:
           key: ${{ runner.os }}-cargo-conform-${{ hashFiles('**/Cargo.lock') }}
 
       - name: Install just
-        run: cargo install just --version 1.52.0 --locked
+        run: cargo install just --version "$(cat .github/JUST_VERSION)" --locked
 
       - name: Conformance generator
         run: just conform
+
+      - name: Remove job temp folder
+        if: always()
+        shell: bash
+        run: rm -rf -- "$CKELETIN_CI_TEMP"
 
   secret-scan:
     name: Secret scan
@@ -212,6 +321,19 @@ jobs:
     if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     steps:
+      - name: Prepare job temp folder
+        shell: bash
+        run: |
+          set -eu
+          # Recover folders this user abandoned more than six hours ago.
+          # Keep recent folders and never follow links.
+          find "$(dirname "$CKELETIN_CI_TEMP")" -maxdepth 1 -type d -name 'muster-*' \
+            -user "$(id -un)" -mmin +360 -exec rm -rf -- {} +
+          CKELETIN_CI_TEMP=$(mktemp -d "$CKELETIN_CI_TEMP")
+          for name in CKELETIN_CI_TEMP TMPDIR TMP TEMP; do
+            echo "$name=$CKELETIN_CI_TEMP" >> "$GITHUB_ENV"
+          done
+
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
         with:
           fetch-depth: 0 # full history so `gitleaks git` scans every commit
@@ -225,6 +347,11 @@ jobs:
       - name: Scan git history for secrets
         run: gitleaks git -v --redact --no-banner --config .ckeletin/configs/gitleaks.toml
 
+      - name: Remove job temp folder
+        if: always()
+        shell: bash
+        run: rm -rf -- "$CKELETIN_CI_TEMP"
+
   sbom:
     name: SBOM (generate + scan)
     # Supply-chain: emit a CycloneDX SBOM for the shipped binary's dependency
@@ -233,6 +360,19 @@ jobs:
     if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     steps:
+      - name: Prepare job temp folder
+        shell: bash
+        run: |
+          set -eu
+          # Recover folders this user abandoned more than six hours ago.
+          # Keep recent folders and never follow links.
+          find "$(dirname "$CKELETIN_CI_TEMP")" -maxdepth 1 -type d -name 'muster-*' \
+            -user "$(id -un)" -mmin +360 -exec rm -rf -- {} +
+          CKELETIN_CI_TEMP=$(mktemp -d "$CKELETIN_CI_TEMP")
+          for name in CKELETIN_CI_TEMP TMPDIR TMP TEMP; do
+            echo "$name=$CKELETIN_CI_TEMP" >> "$GITHUB_ENV"
+          done
+
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
 
       # Pinned to match rust-toolchain.toml so the dep graph resolves identically.
@@ -251,7 +391,7 @@ jobs:
         run: cargo install cargo-cyclonedx --version 0.5.9 --locked
 
       - name: Install just
-        run: cargo install just --version 1.52.0 --locked
+        run: cargo install just --version "$(cat .github/JUST_VERSION)" --locked
 
       - name: Install grype
         run: |
@@ -259,10 +399,10 @@ jobs:
           GRYPE_VERSION=0.114.0
           ARCHIVE="grype_${GRYPE_VERSION}_linux_amd64.tar.gz"
           curl -sSfL "https://github.com/anchore/grype/releases/download/v${GRYPE_VERSION}/${ARCHIVE}" \
-            -o "/tmp/${ARCHIVE}"
-          echo "edda0968d8827daab01d32b3cd7de192ae0915005e7bbfcfef9e68e79bc43343  /tmp/${ARCHIVE}" \
+            -o "${CKELETIN_CI_TEMP}/${ARCHIVE}"
+          echo "edda0968d8827daab01d32b3cd7de192ae0915005e7bbfcfef9e68e79bc43343  ${CKELETIN_CI_TEMP}/${ARCHIVE}" \
             | sha256sum --check --quiet
-          tar -xz -C /usr/local/bin -f "/tmp/${ARCHIVE}" grype
+          tar -xz -C /usr/local/bin -f "${CKELETIN_CI_TEMP}/${ARCHIVE}" grype
 
       - name: Generate + scan SBOM (fails on High+)
         run: just ckeletin-sbom-scan
@@ -274,3 +414,119 @@ jobs:
           name: sbom-cyclonedx
           path: sbom.cdx.json
           if-no-files-found: warn
+
+      - name: Remove job temp folder
+        if: always()
+        shell: bash
+        run: rm -rf -- "$CKELETIN_CI_TEMP"
+
+  secret-scan-gate:
+    name: Secret scan gate
+    # The scan stays out of `just check` so a missing local binary does not
+    # block the build. This job is the check branch protection can require.
+    # A workflow cannot set that protection itself. It runs on every event
+    # that can merge and accepts only a successful secret-scan. A schedule
+    # does not merge, and the scan is skipped there.
+    needs: [secret-scan]
+    if: always() && github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Prepare job temp folder
+        shell: bash
+        run: |
+          set -eu
+          # Recover folders this user abandoned more than six hours ago.
+          # Keep recent folders and never follow links.
+          find "$(dirname "$CKELETIN_CI_TEMP")" -maxdepth 1 -type d -name 'muster-*' \
+            -user "$(id -un)" -mmin +360 -exec rm -rf -- {} +
+          CKELETIN_CI_TEMP=$(mktemp -d "$CKELETIN_CI_TEMP")
+          for name in CKELETIN_CI_TEMP TMPDIR TMP TEMP; do
+            echo "$name=$CKELETIN_CI_TEMP" >> "$GITHUB_ENV"
+          done
+
+      - name: Require a successful secret scan
+        run: |
+          set -eu
+          result="${{ needs.secret-scan.result }}"
+          if [ "$result" != "success" ]; then
+            echo "secret-scan result is ${result}. A merge needs success."
+            exit 1
+          fi
+
+      - name: Remove job temp folder
+        if: always()
+        shell: bash
+        run: rm -rf -- "$CKELETIN_CI_TEMP"
+
+  per-commit:
+    name: Per-commit slice
+    # Walks every commit of a pull request. On a large workspace this is the
+    # slow job: one consumer needed a 360 minute timeout. The checks can live
+    # under another job name. Do not list this job in a required-gates needs.
+    # It is skipped on push to main, and a skipped need fails success.
+    # Advisories stay on the tip, in the Check job, not on each historical commit.
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Prepare job temp folder
+        shell: bash
+        run: |
+          set -eu
+          # Recover folders this user abandoned more than six hours ago.
+          # Keep recent folders and never follow links.
+          find "$(dirname "$CKELETIN_CI_TEMP")" -maxdepth 1 -type d -name 'muster-*' \
+            -user "$(id -un)" -mmin +360 -exec rm -rf -- {} +
+          CKELETIN_CI_TEMP=$(mktemp -d "$CKELETIN_CI_TEMP")
+          for name in CKELETIN_CI_TEMP TMPDIR TMP TEMP; do
+            echo "$name=$CKELETIN_CI_TEMP" >> "$GITHUB_ENV"
+          done
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - uses: dtolnay/rust-toolchain@1.96.0
+        with:
+          components: clippy, rustfmt
+
+      - name: Cache cargo
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ runner.os }}-cargo-per-commit-${{ hashFiles('**/Cargo.lock') }}
+
+      - name: Install just
+        run: cargo install just --version "$(tr -d '[:space:]' < .github/JUST_VERSION)" --locked
+
+      - name: Install cargo-deny
+        run: cargo install cargo-deny --version 0.19.8 --locked
+
+      - name: Check each commit
+        run: |
+          set -euo pipefail
+          base="${{ github.event.pull_request.base.sha }}"
+          merge_base="$(git merge-base "$base" HEAD)"
+          git rev-list --reverse "${merge_base}..HEAD" | while read -r rev; do
+            echo "Checking ${rev}"
+            git checkout --detach "$rev"
+            just ckeletin-fmt-check
+            just ckeletin-clippy
+            cargo check --workspace --all-targets
+            # A commit from before this recipe existed has no just target.
+            # The cargo deny invocation is the same licenses, bans, and sources
+            # check. Advisories stay on the pull request tip.
+            if just --show ckeletin-deny-history >/dev/null 2>&1; then
+              just ckeletin-deny-history
+            else
+              cargo deny check licenses bans sources
+            fi
+            echo "Advisories are checked on the pull request tip by the Check job, not on each historical commit."
+          done
+
+      - name: Remove job temp folder
+        if: always()
+        shell: bash
+        run: rm -rf -- "$CKELETIN_CI_TEMP"
