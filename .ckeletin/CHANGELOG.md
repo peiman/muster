@@ -1,5 +1,352 @@
 # ckeletin Framework Changelog
 
+## [Unreleased]
+
+### Fixed
+
+- Framework configuration tests now use explicit defaults. Applications can set JSON output or a log level in `ckeletin-project.toml` without breaking the update check.
+
+- Repeating `just ckeletin-update` for the recorded commit returns `up_to_date` when the framework tree matches. It leaves the lockfile and staged work untouched.
+
+- The output layer checks writes and flushes before recording delivery. BuildInfo serializes missing tree status as unknown. Refresh retains all fields of the upstream manifest.
+
+- Compatibility checks now run in an isolated project copy. Updates preserve unrelated staged work and refuse local lockfile changes. The conformance gate rejects unmet requirements. JSON audit entries include the serialized payload.
+
+## [0.2.41] - 2026-11-25
+
+### Fixed
+
+- **A failed update says how to run the gate again.** `just ckeletin-update-continue` works with no environment. It reads the previous version from the last commit, and it commits unless told not to. The `check_failed` message prints that command with the values filled in.
+
+## [0.2.40] - 2026-11-23
+
+### Added
+
+- **A command chooses the non-zero exit that goes with an error envelope.**
+  Return `output::ExitError::new(message, code)` from the handler. `run`
+  renders one error envelope and exits with `output::exit_code_of`. A chosen
+  code of 0 becomes 1. Any other error exits 1. `output::status_agrees`
+  checks that `success` pairs with 0 and `error` with a non-zero code.
+  `output::command_id` is the envelope command path without the program name,
+  words joined by one space. A top-level command is its name alone.
+
+## [0.2.39] - 2026-10-29
+
+### Fixed
+
+- **The drift guard does not tell a bin-only cli to copy `public_imports_cli` back.**
+  When no declared cli package has a `[lib]` target or `src/lib.rs`, that
+  file is not a case. Remove the project copy. The byte-identical check
+  skips it, so it no longer says to copy the vendored file over the
+  project. A cli package that has a library is still compared.
+
+## [0.2.38] - 2026-10-29
+
+### Fixed
+
+- **`just ckeletin-doctor` uses the consumer's environment prefix.**
+  The prefix is the string literal passed as the second argument of
+  `Config::load` in the consumer's code, the same argument `just init`
+  writes. `LOG_FILE_PATH` and `LOG_LOCATION` are read with that prefix.
+  Every such call must pass the same literal. A call with no literal,
+  or two calls that disagree, makes the resolver exit non-zero. With no
+  `Config::load` call, the scaffold prefix `CKELETIN_` remains. An
+  absolute path stays absolute.
+
+## [0.2.37] - 2026-10-29
+
+### Fixed
+
+- **A public crate must not name a private layer in any dependency table.**
+  The check reads `[dependencies]`, `[dev-dependencies]`,
+  `[build-dependencies]`, and the same tables under `[target]`.
+  `package = "domain"` counts as domain. `[allowlists] public` stays the
+  exact list of normal dependencies, so a test-only crate such as trybuild
+  is not an extra allowlist entry.
+- **`public_imports_cli` is not a case when the cli crate has no library.**
+  Cargo ignores a path dependency on a bin-only package, so `use cli::`
+  fails whether or not the public crate lists it. Remove
+  `public_imports_cli.rs` and do not compile_fail it. Copy the file only
+  when a declared cli package has a `[lib]` target or `src/lib.rs`.
+
+## [0.2.36] - 2026-10-28
+
+### Fixed
+
+- **The local-difference guard uses the imported tree.** After a successful
+  compile, the update records that upstream commit in `.ckeletin-imported`
+  (project-owned, outside `.ckeletin/`). The next update compares against
+  that commit. With no record, it uses the first-parent commit that
+  introduced the version on disk, not a later commit that still carries the
+  same version and has already changed `.ckeletin/`.
+- **A secret-scan gate may read the result from the step `env`.** The check
+  accepts `needs.secret-scan.result` in the run script or in a step env
+  value. Other `needs.<job>.result` values the gate reads are success, so
+  the scan result is what varies. `${var#pattern}` is not a comment.
+- **`just ckeletin-doctor` reports the consumer's audit log.** The path is
+  the Cargo `[[bin]]` name plus `log_file_path` and `log_location` from the
+  environment, `config.toml`, `[defaults]`, then the framework defaults.
+- **A failed update names the diagnostic.** `cargo check` failure puts the
+  compiler error in `CKELETIN_UPDATE_RESULT` `reason` and rolls back. A
+  failed `just check` is streamed, and `reason` keeps the failing test or
+  compiler lines. The result fields are unchanged.
+- **The health lock test builds a tiny crate.** It no longer runs
+  `cargo check` on the consumer workspace or copies that workspace.
+
+### Changed
+
+- **Constructing `LogConfig` in code requires `file_best_effort`.** This
+  field arrived in 0.2.35. `false` keeps the fail-closed behavior: `init`
+  returns the error when the audit file cannot be opened. `true` warns once
+  on stderr and the command continues. `.ckeletin/UPDATE_NOTE` says the same
+  thing, and the update prints that note before it compiles.
+- **The failure report in this release applies on the next update.** The
+  recipe that runs is the one already installed. From 0.2.36, after the
+  files are replaced the update execs `ckeletin-update-continue` when that
+  recipe exists, so the imported framework reports the failure. The update
+  that installs 0.2.36 still finishes in the previous recipe.
+
+## [0.2.35] - 2026-10-28
+
+### Added
+
+- **An optional public layer.** `[layers] public` lists shared library crates.
+  `[allowlists] public` is their exact `[dependencies]` list. Domain and
+  infrastructure may depend on a declared public crate without adding that
+  crate name to their own allowlist. A public crate must not depend on a
+  domain, infrastructure, or cli crate (CKSPEC-ARCH-007). Declare it in
+  `ckeletin-project.toml`, which an update does not replace. Vendored
+  `public_imports_*` tests ship under `.ckeletin/tests/violations/`.
+  `[violation_tests] public_dirs` is the extra copy location for the drift
+  guard, next to `domain_dirs` and `infra_dirs`.
+- **Opt-in best-effort audit log.** `log_file_best_effort = true` in config,
+  `[defaults]`, or `CKELETIN_LOG_FILE_BEST_EFFORT`. When the audit file cannot
+  be opened, or a later write fails, the command still runs. One stderr
+  warning names the path, the cause, and how to turn the log off
+  (`--no-audit` or `log_file_enabled=false`). Stdout, including a JSON
+  envelope, is unchanged. The default stays fail-closed. The writability
+  walk uses `symlink_metadata`, so a dangling symlink is not treated as a
+  missing directory. `just ckeletin-doctor` reports the audit log path and
+  whether it is writable, in text and in JSON (`audit_log`).
+
+### Fixed
+
+- **The secret-scan gate is checked by running it.** A job that `needs`
+  `secret-scan` must exit non-zero when `needs.secret-scan.result` is
+  failure, skipped, or cancelled, and exit zero when it is success. The
+  phrases in a comment are not the check. The gate step lives in
+  `.github/workflows`. An update does not replace that file.
+- **The per-commit slice is checked by its `if:` and its commands.** It runs
+  on `pull_request` and the loop runs fmt, clippy, `cargo check --workspace
+  --all-targets`, and the history deny check. Comment phrases are not the
+  check. A historical commit that has no `just ckeletin-deny-history` recipe
+  runs `cargo deny check licenses bans sources` instead. Advisories stay on
+  the pull request tip. The loop lives in `.github/workflows`. An update
+  does not replace that file.
+- **A failed `just check` after an update names the changelog entries that
+  need an edit outside `.ckeletin/`.** The old line only said the release
+  likely tightened a gate. Entries for that version that mention
+  `CI_TEMP_PREFIX`, `ckeletin-deny-history`, `secret-scan`,
+  `ckeletin-project.toml`, or `.github/` are printed. The JSON
+  `CKELETIN_UPDATE_RESULT` `reason` is still the gate output.
+
+## [0.2.34] - 2026-10-24
+
+### Fixed
+
+- **The test launcher resolves `/tmp` before creating its directory.** On macOS
+  `/tmp` is a symlink. The short temp folder is created on the real path.
+- **The health-lock timeout can be longer than 180 seconds.** Set
+  `CKELETIN_HEALTH_LOCK_TIMEOUT` to a whole number of seconds. A missing or
+  unusable value keeps 180.
+- **A root `.gitleaks.toml` is the scan config when it exists.**
+  `just ckeletin-secrets` uses it. The framework file stays the default.
+  `gitleaks git` fingerprints are `commit:file:rule:line`. `gitleaks dir`
+  fingerprints are `file:rule:line`. One `.gitleaksignore` line does not cover
+  both. A finding already in history stays a failure until that commit's
+  fingerprint is ignored, or the history is rewritten.
+- **`just ckeletin-update` reports a lefthook.yml with no gitleaks command.**
+  The update does not edit that file. The dry run and the compatibility check
+  print the same line. Merge the command from the ckeletin-rust `lefthook.yml`.
+- **The project file can select the older JSON envelope.** `[output] envelope
+  = "prose"` writes `error` as a string and omits nulls. The default stays
+  `total`: every key present, nulls included, `error` as `{code, message}`
+  (CKSPEC-OUT-003). `Output::from_project_dir` reads the table. `Output::new`
+  stays on the total envelope. `prose` is outside that schema.
+- **The CI temp prefix is the project's.** `.github/CI_TEMP_PREFIX` names the
+  folder prefix. This repo uses `ckeletin-rust`, so the template is
+  `/tmp/ckeletin-rust-ci.XXXXXXXX` and the stale sweep is
+  `ckeletin-rust-*`. A shared `ck-*` sweep is no longer accepted. On the next
+  update, add that file and point `CKELETIN_CI_TEMP` and the sweep at it.
+  The prefix has to leave room for a socket path: the template plus 71 bytes
+  must fit in 104. `just init` writes the new project name into
+  `.github/CI_TEMP_PREFIX` and into those workflow paths. A job line that
+  checks `github.repository == 'peiman/ckeletin-rust'` stays, so an
+  upstream-only job stays upstream-only. A name longer than 15 characters
+  does not fit and init stops.
+- **CI shape accepts the same GitHub forms.** Cleanup may say `if: always()`
+  or `if: ${{ always() }}`. A `just@` action pin is accepted when it matches
+  `.github/JUST_VERSION`. `cargo install just` still has to read that file.
+- **The per-commit checks do not require the job name `per-commit`.** The job
+  is expensive on a large workspace. Do not put it in a `required-gates`
+  `needs` list: it is skipped on push to main, and a skipped need fails
+  `success`. Advisories stay on the tip via `just ckeletin-deny`.
+- **Secret scan has a gate job.** `secret-scan-gate` runs on every event that
+  can merge and accepts only a successful scan. A schedule does not merge.
+  The scan stays out of `just check`. Branch protection has to require this
+  check by name. A workflow cannot set that protection itself. The gitleaks
+  install matches the runner architecture, checks
+  `.github/gitleaks_8.30.1.sha256`, and extracts into the job temp folder.
+  It does not use sudo.
+
+## [0.2.33] - 2026-10-23
+
+### Fixed
+
+- **Per-commit CI does not re-check advisories.** `just ckeletin-deny-history`
+  checks licenses, bans, and sources. `just check` still runs
+  `just ckeletin-deny`, which includes advisories, on the tip. A historical
+  commit cannot be made to pass an advisory that landed later. A consumer
+  whose per-commit job still calls `just ckeletin-deny` fails the framework
+  CI test until that job calls `just ckeletin-deny-history`.
+- **A dry run fetches one ref.** The fetch updates `ckeletin-upstream/main`,
+  or the branch or tag you named. It does not list every upstream branch.
+- **A failing `just check` after an update names the failure.**
+  `CKELETIN_UPDATE_RESULT` uses `status` `check_failed`. `reason` is the last
+  lines of that gate. The tree stays uncommitted.
+- **An update from framework 0.2.30 re-resolves the whole `Cargo.lock`.**
+  That command cannot print this note. After it finishes, restore the lock
+  and refresh only the framework crate: `git checkout HEAD -- Cargo.lock`
+  then `cargo update -p ckeletin`. The same text is in `.ckeletin/UPDATE_NOTE`.
+
+### Added
+
+- **The clap catalog walk ships in the framework.** `.ckeletin/catalog-clap`
+  fills the optional catalog fields clap 4.6 can derive: flag short,
+  description, default, possible values, aliases, value type, and help
+  heading; command aliases, positionals, valid args, external subcommands,
+  and the heading a command is listed under. Clap 4.6 has no command
+  deprecation getter and no heading per subcommand, so those are not fields.
+  The framework runtime crate still does not depend on clap. Add
+  `.ckeletin/catalog-clap` to workspace members and call
+  `ckeletin_catalog_clap::build` on the same `Command` the parser uses.
+
+## [0.2.32] - 2026-10-19
+
+### Fixed
+
+- **`just check` prints the upstream update note.** When a newer framework
+  version is available, the notice and `just ckeletin-check-update` print
+  `.ckeletin/UPDATE_NOTE` from upstream after the update command. The JSON
+  result stays `current`, `latest`, and `update_available`. The update and
+  the dry run print that same note after they fetch and before they show
+  what will change.
+- **A leftover `.ckeletin/cache/` is named when you update or run health.**
+  The line is `Delete it: rm -rf .ckeletin/cache`. Framework 0.2.30 stops
+  on that directory before it can read this note. Delete the directory and
+  run `just ckeletin-update` again.
+
+## [0.2.31] - 2026-10-19
+
+### Fixed
+
+- **`just ckeletin-update commit=false` applies the tree and does not commit.**
+  The result line is printed on that path with `"committed":false`. A driver
+  that commits in its own step can use the recipe.
+- **The compatibility check leaves an uncommitted update in place.** A dirty
+  `.ckeletin/` is refused without restoring it. `from` is the committed
+  `.ckeletin/VERSION`. On the way out, `Cargo.lock` is restored from HEAD.
+- **An existing `Cargo.lock` is refreshed with `cargo update -p ckeletin`.**
+  `cargo generate-lockfile` runs only when the project has no lockfile yet,
+  so an update does not re-resolve the rest of the workspace.
+- **The update-check stamp lives in the git directory.** A file under
+  `.ckeletin/cache/` made the framework tree dirty and the next update
+  refused. A leftover cache directory does not block the update and is not
+  committed. Delete it if an update on 0.2.30 is refused because of it.
+- **The local-change warning names the command.** It prints
+  `just ckeletin-update discard_local=true`.
+
+## [0.2.30] - 2026-10-17
+
+### Added
+- **Project defaults.** `[defaults]` in the repo-root `ckeletin-project.toml`
+  overrides a framework config default when no config file, environment
+  variable, or CLI flag sets the option. The file is outside `.ckeletin/`, so
+  `just ckeletin-update` leaves it in place. The framework crate embeds it at
+  compile time. An unknown key fails config load. Other tables in that file
+  are not config defaults.
+
+### Changed
+- **`just ckeletin-update` stops on a local framework difference.** Uncommitted
+  changes in `.ckeletin/` always stop the command. A committed difference from
+  the upstream tree at the same `.ckeletin/VERSION` stops it too, unless
+  `discard_local=true`. That flag does not discard uncommitted changes, and
+  the command says when it discards a committed difference. The dry run prints
+  a local difference and changes nothing. The compatibility check exits 1
+  without modifying the tree when a local difference exists.
+  `CKELETIN_UPDATE_RESULT` includes `reason` and `discarded`.
+
+## [0.2.29] - 2026-10-16
+
+### Added
+- **`just check` notices a newer framework version.** `ckeletin-health` runs
+  `.ckeletin/scripts/check-framework-update.sh`. The notice compares
+  `.ckeletin/VERSION` and prints when upstream is a newer semver. It names
+  `just ckeletin-update`. It does not change the health exit code, does not
+  run when `CI` is set, can be turned off with `CKELETIN_SKIP_UPDATE_CHECK=1`,
+  and stays quiet offline or without the `ckeletin-upstream` remote. A commit
+  that does not change the version is not an update. A local version ahead of
+  upstream is not one either.
+
+### Changed
+- **`just ckeletin-check-update` uses that same script.** `json` still prints
+  `current`, `latest`, and `update_available`. Availability is semver-newer,
+  not a string difference, so a local version ahead of upstream is not reported
+  as an update.
+
+## [0.2.28] - 2026-10-16
+
+### Fixed
+- **Health check no longer waits on the parent Cargo lock** (#55). The health
+  tests point the nested `cargo check` at `target/health-check` for both
+  `CARGO_TARGET_DIR` and `CARGO_BUILD_BUILD_DIR`. `just ckeletin-health-lock`
+  holds `target/debug/.cargo-lock` and fails if the clean-tree health test is
+  still waiting. Isolation lives in the health test, not in a runner special
+  case.
+
+### Added
+- **Private-home test launcher** (#56). `.cargo/config.toml` runs
+  `.ckeletin/scripts/test-runner.py` for test binaries. Each test gets a
+  private home and temp directory, the git identity `ckeletin-test`, and the
+  directory is removed when the child exits. `cargo run` is not wrapped.
+  `just ckeletin-update` replaces the script; the two-line config is
+  project-owned and is copied by `just init`.
+- **Per-job CI temp root** (#57). Workflows set `CKELETIN_CI_TEMP` to
+  `/tmp/ck-ci.XXXXXXXX`, create it before checkout, and delete it with
+  `if: always()`. Abandoned `ck-*` directories older than six hours are
+  removed. The SBOM archive is downloaded under `$TMPDIR`.
+- **Cheap per-commit CI slice** (#59). Pull requests run fmt, clippy,
+  `cargo check --workspace --all-targets`, and `cargo deny` on every commit.
+  Full `just check` stays on the tip. `git rebase --exec 'just check'` is the
+  local equivalent.
+
+### Changed
+- **`just test` is `cargo test --workspace`** (#60). The nextest fallback that
+  hid a failed nextest behind a second run is gone. cargo-nextest is not the
+  gate.
+- **`just init` sets a process-local git identity** (#61)
+  (`ckeletin-init` / `ckeletin-init@example.invalid`) when `GIT_AUTHOR_*` is
+  unset. It does not write `user.name` into the new repository. `just` is
+  pinned once in `.github/JUST_VERSION` (1.52.0); install steps read that
+  file after checkout.
+- **Allowlist example no longer names `serde_yaml`** (#58). The comment in
+  `ckeletin-project.toml` shows maintained crates only. The crate is not a
+  dependency and is not an advisory ignore.
+
+### Security
+- **rustls 0.23.40 → 0.23.46** clears RUSTSEC-2026-0285. It is transitive
+  through `ureq` in the conformance generator.
+
 ## [0.2.27] - 2026-06-10
 
 ### Added

@@ -22,7 +22,7 @@ mod view;
 use infrastructure::{
     config::Config,
     logging::{self, LogConfig, LogGuard},
-    output::{Output, OutputMode},
+    output::{EnvelopeStyle, Output, OutputMode},
 };
 
 /// Success: READY / gate passed, or no `--require-ready` requested.
@@ -62,6 +62,16 @@ impl Outcome {
     }
 }
 
+// Keep the published string error contract, including early configuration errors.
+fn muster_output(json: bool) -> Output {
+    let mode = if json {
+        OutputMode::Json
+    } else {
+        OutputMode::Human
+    };
+    Output::with_style(mode, EnvelopeStyle::Prose)
+}
+
 fn main() {
     std::process::exit(run());
 }
@@ -94,11 +104,7 @@ fn run() -> i32 {
         Err(RunError::PreConfig { error }) => {
             // Config load failed — output mode is CLI flag only (no config yet).
             let json_mode = resolve_output_mode(&explicit_output, false);
-            let output = Output::new(if json_mode {
-                OutputMode::Json
-            } else {
-                OutputMode::Human
-            });
+            let output = muster_output(json_mode);
             let _ = output.error(
                 cmd_name,
                 &error.to_string(),
@@ -115,11 +121,7 @@ fn run() -> i32 {
             // config; no guard exists so the error event won't be shadow-logged
             // (inherent: the audit infrastructure itself failed to start).
             let json_mode = resolve_output_mode(&explicit_output, resolved_json_mode);
-            let output = Output::new(if json_mode {
-                OutputMode::Json
-            } else {
-                OutputMode::Human
-            });
+            let output = muster_output(json_mode);
             let _ = output.error(
                 cmd_name,
                 &error.to_string(),
@@ -141,11 +143,7 @@ fn run() -> i32 {
             // is alive when Output::error emits its shadow-log event (CKSPEC-OUT-004).
             // Guard drops when this match arm's scope ends — AFTER output.error completes.
             let json_mode = resolve_output_mode(&explicit_output, resolved_json_mode);
-            let output = Output::new(if json_mode {
-                OutputMode::Json
-            } else {
-                OutputMode::Human
-            });
+            let output = muster_output(json_mode);
             let _ = output.error(
                 cmd_name,
                 &error.to_string(),
@@ -311,6 +309,7 @@ fn run_inner(cli: root::Cli) -> Result<(LogGuard, i32), RunError> {
             log_level
         },
         file_enabled: audit_enabled,
+        file_best_effort: false,
         file_path: audit_path.to_string_lossy().into_owned(),
         file_level: config.log_file_level.clone(),
     };
@@ -322,11 +321,7 @@ fn run_inner(cli: root::Cli) -> Result<(LogGuard, i32), RunError> {
         json_mode,
     })?;
 
-    let output = Output::new(if json_mode {
-        OutputMode::Json
-    } else {
-        OutputMode::Human
-    });
+    let output = muster_output(json_mode);
 
     // Dispatch to command handler. On failure, wrap the error as PostConfig so
     // the caller receives the guard alongside the error — keeping the audit

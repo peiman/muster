@@ -9,6 +9,16 @@ if [[ ! "$NAME" =~ ^[a-z][a-z0-9-]*$ ]]; then
     exit 1
 fi
 
+# The CI temp folder is /tmp/<name>-ci.XXXXXXXX. ci_temp.rs requires that
+# template plus 71 bytes to fit in a 104-byte socket path, which leaves 15
+# characters for the name. Reject a longer name before any file is rewritten.
+CI_TEMPLATE="/tmp/${NAME}-ci.XXXXXXXX"
+if [ $((${#CI_TEMPLATE} + 71)) -gt 104 ]; then
+    echo "Error: name '$NAME' is too long for the CI temp folder."
+    echo "Use 15 characters or fewer so the template plus 71 bytes fits in 104."
+    exit 1
+fi
+
 # Guard: refuse to run on an already-initialized / consumer repo.
 # Detection: the upstream slug "peiman/ckeletin-rust" is rewritten by THIS
 # script (step 2 below) so if it's absent, this is a derived project.
@@ -73,6 +83,24 @@ sedi "s/\"CKELETIN_\"/\"${UPPER_NAME}_\"/" crates/cli/src/main.rs
 sedi "s/ckeletin-rust is alive/$NAME is alive/g" crates/domain/src/ping.rs
 sedi "s/ckeletin-rust/$NAME/g" crates/cli/tests/cli.rs
 
+# 4b. Rename the baked CI temp prefix. The prepare step runs before checkout,
+# so it cannot read .github/CI_TEMP_PREFIX. The workflows carry the same
+# token. A line that gates a job on the upstream repository stays verbatim,
+# or a derived project would start running upstream-only jobs.
+printf '%s\n' "$NAME" > .github/CI_TEMP_PREFIX
+for wf in .github/workflows/*.yml; do
+    [ -f "$wf" ] || continue
+    tmp=$(mktemp)
+    while IFS= read -r line || [ -n "$line" ]; do
+        case "$line" in
+            *"github.repository =="*) printf '%s\n' "$line" ;;
+            *) printf '%s\n' "${line//ckeletin-rust/$NAME}" ;;
+        esac
+    done < "$wf" > "$tmp"
+    cat "$tmp" > "$wf"
+    rm -f "$tmp"
+done
+
 # NOTE: The `ping` command is intentionally KEPT as the worked example. The
 # steps above already renamed it (domain logic, CLI handler, and both the
 # human and JSON integration tests). Do NOT strip it. `ping` is the only
@@ -95,6 +123,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 CHANGELOG
 
+# 5b. Strip upstream-only artifacts (scaffold export boundary — spec issue #30,
+#     FB-002). A derived project must not inherit ckeletin-rust's OWN conformance
+#     evidence or framework working-docs as if they described THIS project:
+#       - generated conformance evidence — regenerable, and `just conform`
+#         no-ops in a consumer, so a stale inherited report is worse than none;
+#       - upstream-only prose — code reviews, consumer/dogfooding feedback, and
+#         the framework's own spec-feedback / plans / specs under docs/.
+#     Framework-owned `.ckeletin/` and consumer-owned `ckeletin-project.toml` are
+#     deliberately KEPT. `rm -f`/`rm -rf` are no-ops if an artifact is absent.
+echo "Stripping upstream-only conformance evidence and framework working-docs..."
+rm -f CONFORMANCE.md conformance-mapping.toml conformance-report.json
+rm -rf conformance docs
+rm -f code-review-*.md consumer-feedback-*.md dogfooding-feedback-*.md
+
 # 6. Verify — compile ALL targets (lib, bin, AND tests) BEFORE resetting git
 #    history. Destroying git history and then failing is far worse than failing
 #    and leaving history intact. Checking only the default targets would miss a
@@ -108,10 +150,23 @@ else
     exit 1
 fi
 
+# Process-local identity for the scaffold commit and the annotated tag.
+# Nothing is written into the new repository, so the next commit uses the
+# developer's own gitconfig. Callers who already exported GIT_AUTHOR_* keep it.
+# This does not consult `git var`: a host that guesses an identity would hide
+# a missing fallback, and the guess would be baked into the scaffold commit.
+ckeletin_init_git_identity() {
+    export GIT_AUTHOR_NAME="${GIT_AUTHOR_NAME:-ckeletin-init}"
+    export GIT_AUTHOR_EMAIL="${GIT_AUTHOR_EMAIL:-ckeletin-init@example.invalid}"
+    export GIT_COMMITTER_NAME="${GIT_COMMITTER_NAME:-$GIT_AUTHOR_NAME}"
+    export GIT_COMMITTER_EMAIL="${GIT_COMMITTER_EMAIL:-$GIT_AUTHOR_EMAIL}"
+}
+
 # 7. Reset git history — AFTER compile verification above.
 CKELETIN_VERSION=$(cat .ckeletin/VERSION)
 rm -rf .git
 git init
+ckeletin_init_git_identity
 git add -A
 git commit -m "Initial scaffold from ckeletin-rust v$CKELETIN_VERSION"
 git tag -a "v0.0.0" -m "Initial scaffold"

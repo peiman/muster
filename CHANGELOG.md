@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Updated the CLI framework to 0.2.41. Catalog output retains the existing command and flag data. JSON errors remain strings. Explicit audit log failures still stop the command.
+
 ### Added
 
 - **muster v3 — the declarative whole-store round-trip (`muster state` /
